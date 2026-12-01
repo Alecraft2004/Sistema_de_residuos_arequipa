@@ -26,12 +26,19 @@ def _csv_value(value: Any) -> Any:
 
 
 def _escribir_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-    fieldnames = list(rows[0].keys()) if rows else []
+    fieldnames = list(dict.fromkeys(
+        key for row in rows for key in row.keys()
+    ))
+
     with path.open("w", encoding="utf-8", newline="") as output:
         writer = csv.DictWriter(output, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(
-            {key: _csv_value(value) for key, value in row.items()} for row in rows
+            {
+                key: _csv_value(row.get(key))
+                for key in fieldnames
+            }
+            for row in rows
         )
 
 

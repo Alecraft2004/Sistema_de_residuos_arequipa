@@ -54,7 +54,7 @@ def _cargar_historico() -> tuple[dict[str, Any], ...]:
             rows = []
 
             for row in reader:
-                if not row.get("generacion_municipal_t_anio"):
+                if row.get("generacion_municipal_t_anio") in (None, ""):
                     continue
 
                 rows.append({

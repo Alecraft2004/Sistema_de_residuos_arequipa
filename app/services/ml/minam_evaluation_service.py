@@ -259,7 +259,7 @@ def crear_markdown(report: Mapping[str, Any]) -> str:
     residuals = report["residuos"]
     concentration = report["concentracion_por_valor_real"]
     lines = [
-        "# Evaluación del modelo MINAM — 2024",
+        f"# Evaluación del modelo MINAM — {', '.join(map(str, report.get('anios', []))) or 'Sin datos'}",
         "",
         "Modelo evaluado: baseline de persistencia (`generacion_lag_1`).",
         "Esta evaluación es posterior al entrenamiento y no cambia la selección del modelo.",

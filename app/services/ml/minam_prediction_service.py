@@ -96,26 +96,31 @@ def model_state() -> dict[str, Any]:
         artifacts = get_artifacts()
     except PredictionServiceError as error:
         return {
-            "nombre_modelo": None,
-            "tipo_modelo": None,
+            "nombre_modelo": "No disponible",
+            "tipo_modelo": "No disponible",
             "disponible": False,
             "fecha_entrenamiento": None,
             "ultimo_anio_historico": None,
             "proximo_anio_prediccion": None,
-            "metodologia": None,
+            "metodologia": "Modelo no disponible: no se pudieron cargar los artefactos.",
             "mensaje": str(error),
+            "filas_entrenamiento": None,
+            "filas_entrenamiento_oficiales": None,
+            "filas_entrenamiento_simuladas": None,
+            "filas_prueba": None,
+            "periodo_entrenamiento": None,
+            "periodo_prueba": None,
         }
 
-    model_name = artifacts.metadata["modelo_seleccionado"]
+    metadata = artifacts.metadata
+    model_name = metadata["modelo_seleccionado"]
     latest = max(int(row["anio"]) for row in artifacts.source_rows)
 
     return {
         "nombre_modelo": model_name,
         "tipo_modelo": model_name.replace("_", " "),
         "disponible": True,
-        "fecha_entrenamiento": artifacts.metadata.get(
-            "fecha_entrenamiento_utc"
-        ),
+        "fecha_entrenamiento": metadata.get("fecha_entrenamiento_utc"),
         "ultimo_anio_historico": latest,
         "proximo_anio_prediccion": latest + 1,
         "metodologia": (
@@ -124,6 +129,16 @@ def model_state() -> dict[str, Any]:
             else f"Modelo predictivo {model_name}."
         ),
         "mensaje": None,
+        "filas_entrenamiento": metadata.get("filas_entrenamiento"),
+        "filas_entrenamiento_oficiales": metadata.get(
+            "filas_entrenamiento_oficiales"
+        ),
+        "filas_entrenamiento_simuladas": metadata.get(
+            "filas_entrenamiento_simuladas"
+        ),
+        "filas_prueba": metadata.get("filas_prueba"),
+        "periodo_entrenamiento": metadata.get("periodo_entrenamiento"),
+        "periodo_prueba": metadata.get("periodo_prueba"),
     }
 
 
@@ -135,7 +150,7 @@ def _latest_by_ubigeo(
     for row in artifacts.source_rows:
         ubigeo = str(row.get("ubigeo", "")).strip().zfill(6)
 
-        if not ubigeo or not row.get("generacion_municipal_t_anio"):
+        if not ubigeo or row.get("generacion_municipal_t_anio") in (None, ""):
             continue
 
         year = int(row["anio"])
@@ -287,22 +302,42 @@ def future_prediction_by_ubigeo(ubigeo: str) -> dict[str, Any] | None:
     return result[0] if result else None
 
 
+
 def metrics() -> dict[str, Any]:
     artifacts = get_artifacts()
     model_name = artifacts.metadata["modelo_seleccionado"]
+    metric_data = artifacts.metrics
+    ultimo_anio = artifacts.metadata.get("ultimo_anio_oficial")
+
+    evaluacion_nacional = metric_data.get(
+        "metricas_prueba", {}
+    ).get(model_name, {})
+
+    comparacion_modelos = metric_data.get(
+        "metricas_prueba", {}
+    )
+
+    evaluacion_arequipa = metric_data.get(
+        "metricas_prueba_arequipa", {}
+    )
 
     return {
         "modelo_seleccionado": model_name,
-        "evaluacion_nacional_2024": (
-            artifacts.metrics
-            .get("metricas_prueba", {})
-            .get(model_name, {})
-        ),
-        "evaluacion_arequipa_2024": artifacts.metrics.get(
-            "metricas_prueba_arequipa", {}
-        ),
-        "validacion_temporal": artifacts.metrics.get(
+        "ultimo_anio_oficial": ultimo_anio,
+        "evaluacion_nacional": evaluacion_nacional,
+        "comparacion_modelos": comparacion_modelos,
+        "evaluacion_arequipa": evaluacion_arequipa,
+
+        # Compatibilidad con el frontend actual.
+        "evaluacion_nacional_2024": evaluacion_nacional,
+        "comparacion_modelos_2024": comparacion_modelos,
+        "evaluacion_arequipa_2024": evaluacion_arequipa,
+
+        "validacion_temporal": metric_data.get(
             "validacion_temporal", {}
+        ),
+        "resumen_validacion": metric_data.get(
+            "validacion_resumen", {}
         ),
         "version_evaluacion": artifacts.metadata.get(
             "fecha_entrenamiento_utc"
@@ -310,17 +345,24 @@ def metrics() -> dict[str, Any]:
     }
 
 
+
+
 def historical_evaluation() -> list[dict[str, Any]]:
     artifacts = get_artifacts()
     result = []
+
+    ultimo_anio = artifacts.metadata.get("ultimo_anio_oficial")
+
     for row in artifacts.evaluation_rows:
+        anio_objetivo = int(row["anio_objetivo"])
+
         result.append(
             {
                 "ubigeo": str(row["ubigeo"]),
                 "departamento": str(row["departamento"]),
                 "provincia": str(row["provincia"]),
                 "distrito": str(row["distrito"]),
-                "anio_objetivo": int(row["anio_objetivo"]),
+                "anio_objetivo": anio_objetivo,
                 "generacion_real": float(row["generacion_real"]),
                 "generacion_predicha": float(row["generacion_predicha"]),
                 "error_absoluto": float(row["error_absoluto"]),
@@ -329,7 +371,9 @@ def historical_evaluation() -> list[dict[str, Any]]:
                     if row.get("error_porcentual", "") != ""
                     else None
                 ),
-                "resultado": "evaluacion_historica_2024",
+                "resultado": f"evaluacion_historica_{anio_objetivo}",
             }
         )
+
     return result
+

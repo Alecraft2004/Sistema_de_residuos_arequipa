@@ -66,7 +66,10 @@ def _datos_destino(
         "perfil_fuente": perfil.identificador,
         "datos_originales": _json_compatible(datos_originales),
     }
-    if perfil.identificador == "MINAM_GENERACION_ANUAL":
+    if perfil.identificador in (
+        "MINAM_GENERACION_ANUAL",
+        "MINAM_SIMULADO",
+    ):
         campos = {
             "ubigeo",
             "anio",
@@ -322,6 +325,9 @@ def obtener_estadisticas(session: Session) -> dict[str, int]:
         "importaciones_completadas": int(completadas),
         "importaciones_fallidas": int(fallidas),
         "registros_importados_minam": validos_por_perfil("MINAM_GENERACION_ANUAL"),
+        "registros_importados_minam_simulado": validos_por_perfil(
+            "MINAM_SIMULADO"
+        ),
         "registros_importados_oefa": validos_por_perfil("OEFA_AREAS_DEGRADADAS"),
         "registros_rechazados": int(session.scalar(
             select(func.count()).select_from(RegistroRechazadoETL)

@@ -12,12 +12,20 @@ class ModeloEstadoResponse(BaseModel):
     proximo_anio_prediccion: int | None
     metodologia: str
     mensaje: str | None = None
+    filas_entrenamiento: int | None = None
+    filas_entrenamiento_oficiales: int | None = None
+    filas_entrenamiento_simuladas: int | None = None
+    filas_prueba: int | None = None
+    periodo_entrenamiento: list[int] | None = None
+    periodo_prueba: list[int] | None = None
 
 
 class MetricasResponse(BaseModel):
     evaluacion_nacional_2024: dict
+    comparacion_modelos_2024: dict
     evaluacion_arequipa_2024: dict
     validacion_temporal: dict
+    resumen_validacion: dict
     version_evaluacion: str | None = None
 
 

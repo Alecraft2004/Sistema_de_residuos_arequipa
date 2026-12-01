@@ -10,36 +10,71 @@ def _number(value: Any) -> float | None:
     return None if value is None else float(value)
 
 
+
 def transformar_minam(
     records: list[Mapping[str, Any]],
     quality_report: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
-    """Añade variables derivadas sin sustituir las variables originales."""
+    """Añade variables derivadas y conserva la procedencia de cada registro."""
+
     permite_brecha = bool(
         quality_report["consistencia_poblacion"]["brecha_permitida"]
     )
-    first_year = min(
-        int(record["anio"]) for record in records if record.get("anio") is not None
+
+    anios_oficiales = [
+        int(record["anio"])
+        for record in records
+        if record.get("anio") is not None
+        and record.get("perfil_fuente") != "MINAM_SIMULADO"
+    ]
+
+    first_year = min(anios_oficiales) if anios_oficiales else min(
+        int(record["anio"])
+        for record in records
+        if record.get("anio") is not None
     )
+
     transformed: list[dict[str, Any]] = []
+
     for record in records:
         row = dict(record)
+
+        # Conservar y normalizar la procedencia
+        row["perfil_fuente"] = (
+            record.get("perfil_fuente") or "MINAM_GENERACION_ANUAL"
+        )
+        row["es_simulado"] = row["perfil_fuente"] == "MINAM_SIMULADO"
+
         total = _number(record.get("poblacion_total_inei"))
         urban = _number(record.get("poblacion_urbana_inei"))
         rural = _number(record.get("poblacion_rural_inei"))
         target = _number(record.get("generacion_municipal_t_anio"))
-        row["anio_desde_inicio"] = int(record["anio"]) - first_year
-        row["particion_temporal"] = validar_particion_temporal(record["anio"])
+
+        anio = int(record["anio"])
+
+        row["anio_desde_inicio"] = anio - first_year
+        row["particion_temporal"] = validar_particion_temporal(anio)
+
         row["log1p_poblacion_total_inei"] = (
             math.log1p(total) if total is not None and total >= 0 else None
         )
+
         row["log1p_generacion_municipal_t_anio"] = (
             math.log1p(target) if target is not None and target >= 0 else None
         )
-        if permite_brecha and total is not None and urban is not None and rural is not None:
+
+        if (
+            permite_brecha
+            and total is not None
+            and urban is not None
+            and rural is not None
+        ):
             row["brecha_poblacion"] = total - urban - rural
+
         transformed.append(row)
+
     return transformed
+
 
 
 def crear_diccionario_minam() -> dict[str, Any]:

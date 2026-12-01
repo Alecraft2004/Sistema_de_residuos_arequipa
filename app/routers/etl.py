@@ -43,6 +43,13 @@ from ..services.etl.ingestion_service import ETLFileError, leer_archivo
 from ..services.etl.source_profiles import obtener_perfil
 from ..services.etl.validation_service import validar_archivo
 
+
+from ..services.ml.minam_retraining_service import (
+    ejecutar_reentrenamiento,
+    RetrainingInProgressError,
+)
+
+
 router = APIRouter(prefix="/etl", tags=["ETL"])
 SEGURIDAD_ETL = HTTPBearer()
 MAX_PREVIEW_REJECTIONS = 100
@@ -174,6 +181,30 @@ def importar_dataset(
             detail="No se pudo completar la importación.",
         ) from error
     return ImportacionDetalleResponse.model_validate(importacion)
+
+
+@router.post(
+    "/reprocesar",
+    summary="Actualizar el modelo MINAM después de una importación",
+)
+def reprocesar_modelo_minam(
+    _: dict = Depends(administrador_actual_etl),
+) -> dict:
+    try:
+        return ejecutar_reentrenamiento()
+
+    except RetrainingInProgressError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"La importación se conservó, pero falló la actualización del modelo: {error}",
+        ) from error
+
 
 
 @router.get(

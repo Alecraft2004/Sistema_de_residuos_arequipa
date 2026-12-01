@@ -8,6 +8,7 @@ from typing import Any
 
 from ...schemas.etl import ConfiguracionColumnasETL
 from .ingestion_service import ArchivoTabular, FilaArchivo
+import math
 
 
 @dataclass(frozen=True)
@@ -96,13 +97,15 @@ def _es_tipo_valido(valor: Any, tipo: str) -> bool:
         return False
     if tipo == "number":
         if isinstance(valor, (int, float)) and not isinstance(valor, bool):
-            return True
+            return math.isfinite(valor)
+
         if isinstance(valor, str):
             try:
-                float(valor.strip().replace(",", "."))
-                return True
+                numero = float(valor.strip().replace(",", "."))
+                return math.isfinite(numero)
             except ValueError:
                 return False
+
         return False
     if tipo == "date":
         return _es_fecha_valida(valor)

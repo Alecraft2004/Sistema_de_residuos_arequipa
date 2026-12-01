@@ -56,12 +56,16 @@ class PersistenceBaseline:
         return predictions
 
 
+
 def leer_csv_minam(path: Path) -> list[dict[str, Any]]:
     numeric = {"anio_objetivo", *FEATURE_COLUMNS[1:], TARGET}
+
     with path.open(encoding="utf-8", newline="") as source:
         rows: list[dict[str, Any]] = []
+
         for raw in csv.DictReader(source):
             row: dict[str, Any] = dict(raw)
+
             for column in numeric:
                 if row[column] == "":
                     row[column] = None
@@ -69,8 +73,16 @@ def leer_csv_minam(path: Path) -> list[dict[str, Any]]:
                     row[column] = int(row[column])
                 else:
                     row[column] = float(row[column])
+
+            if "es_simulado" in row:
+                row["es_simulado"] = (
+                    row["es_simulado"].strip().lower() == "true"
+                )
+
             rows.append(row)
+
     return rows
+
 
 
 def validar_contrato_datos(
@@ -82,28 +94,64 @@ def validar_contrato_datos(
         for column in (*FEATURE_COLUMNS, TARGET)
         if any(column not in row for row in (*train_rows, *test_rows))
     ]
+
     train_years = {int(row["anio_objetivo"]) for row in train_rows}
     test_years = {int(row["anio_objetivo"]) for row in test_rows}
+
+    simulated_test = [
+        row for row in test_rows
+        if row.get("perfil_fuente") == "MINAM_SIMULADO"
+        or row.get("es_simulado", False)
+    ]
+
     leakage = sorted(set(FEATURE_COLUMNS) & FORBIDDEN_COLUMNS)
+
     non_numeric_target = any(
-        not isinstance(row[TARGET], (int, float)) or not math.isfinite(float(row[TARGET]))
+        not isinstance(row[TARGET], (int, float))
+        or not math.isfinite(float(row[TARGET]))
         for row in (*train_rows, *test_rows)
+        if TARGET in row
     )
+
     if missing_columns:
         raise ValueError(f"Faltan columnas requeridas: {missing_columns}")
-    if train_years != {2020, 2021, 2022, 2023}:
-        raise ValueError(f"Años de entrenamiento inesperados: {sorted(train_years)}")
-    if test_years != {2024}:
-        raise ValueError(f"El conjunto de prueba debe contener solo 2024: {sorted(test_years)}")
+
+    if not train_rows or not test_rows:
+        raise ValueError("El entrenamiento y la prueba deben contener registros.")
+
+    if len(test_years) != 1:
+        raise ValueError(
+            f"La prueba debe contener un único año oficial: {sorted(test_years)}"
+        )
+
+    test_year = next(iter(test_years))
+    expected_train_years = set(range(2020, test_year))
+
+    if train_years != expected_train_years:
+        raise ValueError(
+            f"Años de entrenamiento inesperados. "
+            f"Esperados: {sorted(expected_train_years)}; "
+            f"recibidos: {sorted(train_years)}"
+        )
+
+    if simulated_test:
+        raise ValueError(
+            "El conjunto de prueba contiene registros simulados. "
+            "La evaluación debe ser exclusivamente oficial."
+        )
+
     if leakage:
         raise ValueError(f"Columnas con fuga en predictores: {leakage}")
+
     if non_numeric_target:
         raise ValueError("La variable objetivo contiene valores no numéricos.")
+
     return {
         "columnas_predictoras": list(FEATURE_COLUMNS),
         "variable_objetivo": TARGET,
         "anios_entrenamiento": sorted(train_years),
         "anios_prueba": sorted(test_years),
+        "ultimo_anio_oficial": test_year,
         "fuga_detectada": False,
     }
 
@@ -235,32 +283,66 @@ def _evaluar_baseline(rows: list[Mapping[str, Any]]) -> tuple[dict[str, Any], np
     return calcular_metricas(actuals, predictions), predictions
 
 
+
 def validacion_temporal(
     train_rows: list[Mapping[str, Any]],
 ) -> dict[str, list[dict[str, Any]]]:
+    """Valida usando los dos últimos años disponibles del entrenamiento."""
+
+    available_years = sorted({
+        int(row["anio_objetivo"])
+        for row in train_rows
+        if int(row["anio_objetivo"]) >= 2020
+    })
+
+    if len(available_years) < 3:
+        raise ValueError(
+            "Se necesitan al menos tres años de entrenamiento "
+            "para realizar validación temporal."
+        )
+
+    validation_years = available_years[-2:]
+
     results: dict[str, list[dict[str, Any]]] = {
         "baseline_persistencia": [],
         **{name: [] for name in MODEL_NAMES},
     }
-    for validation_year in (2022, 2023):
+
+    for validation_year in validation_years:
         fitting_rows = [
-            row for row in train_rows if 2020 <= row["anio_objetivo"] < validation_year
+            row for row in train_rows
+            if 2020 <= int(row["anio_objetivo"]) < validation_year
         ]
+
         validation_rows = [
-            row for row in train_rows if row["anio_objetivo"] == validation_year
+            row for row in train_rows
+            if int(row["anio_objetivo"]) == validation_year
         ]
+
+        if not fitting_rows or not validation_rows:
+            raise ValueError(
+                f"No hay suficientes datos para validar "
+                f"el año {validation_year}."
+            )
+
         baseline_metrics, _ = _evaluar_baseline(validation_rows)
+
         results["baseline_persistencia"].append(
             {"anio_validacion": validation_year, **baseline_metrics}
         )
+
+        x_train, y_train = _matriz(fitting_rows)
+
         for name, model in crear_modelos().items():
-            x_train, y_train = _matriz(fitting_rows)
             model.fit(x_train, y_train)
             metrics, _ = _evaluar_modelo(model, validation_rows)
+
             results[name].append(
                 {"anio_validacion": validation_year, **metrics}
             )
+
     return results
+
 
 
 def _promedios_validacion(
@@ -321,7 +403,6 @@ def _importancias_arboles(models: Mapping[str, Any]) -> list[dict[str, Any]]:
             rows.append({"modelo": model_name, **row})
     return rows
 
-
 def entrenar_y_evaluar(
     train_rows: list[Mapping[str, Any]],
     test_rows: list[Mapping[str, Any]],
@@ -331,28 +412,47 @@ def entrenar_y_evaluar(
     validation_summary = _promedios_validacion(validation)
     selected_name = _seleccionar_modelo(validation_summary)
 
+    # Todos los modelos deben evaluarse sobre las mismas observaciones.
+    evaluation_rows = [
+        row for row in test_rows
+        if row.get("generacion_lag_1") is not None
+    ]
+
+    if not evaluation_rows:
+        raise ValueError(
+            "No existen registros de prueba con generación histórica "
+            "disponible para evaluar los modelos."
+        )
+
     final_models: dict[str, Any] = {
         "baseline_persistencia": PersistenceBaseline(),
         **crear_modelos(),
     }
+
     final_metrics: dict[str, Any] = {}
     final_predictions: dict[str, np.ndarray] = {}
+
     x_train, y_train = _matriz(train_rows)
+
     for name, model in final_models.items():
         if name == "baseline_persistencia":
-            metrics, predictions = _evaluar_baseline(test_rows)
+            metrics, predictions = _evaluar_baseline(evaluation_rows)
         else:
             model.fit(x_train, y_train)
-            metrics, predictions = _evaluar_modelo(model, test_rows)
+            metrics, predictions = _evaluar_modelo(model, evaluation_rows)
+
         final_metrics[name] = metrics
         final_predictions[name] = predictions
 
     selected_model = final_models[selected_name]
     selected_predictions = final_predictions[selected_name]
+
     prediction_rows = []
-    for row, prediction in zip(test_rows, selected_predictions):
+
+    for row, prediction in zip(evaluation_rows, selected_predictions):
         actual = float(row[TARGET])
         error = abs(actual - float(prediction))
+
         prediction_rows.append(
             {
                 "ubigeo": row["ubigeo"],
@@ -363,49 +463,77 @@ def entrenar_y_evaluar(
                 "generacion_real": actual,
                 "generacion_predicha": float(prediction),
                 "error_absoluto": error,
-                "error_porcentual": error / abs(actual) * 100 if actual != 0 else None,
+                "error_porcentual": (
+                    error / abs(actual) * 100 if actual != 0 else None
+                ),
             }
         )
+
     return {
         "contrato": contrato,
         "validacion_temporal": validation,
         "validacion_resumen": validation_summary,
         "modelo_seleccionado": selected_name,
+        "modelo": selected_model,
         "metricas_prueba": final_metrics,
         "predicciones": prediction_rows,
         "importancia": _importancias_arboles(final_models),
         "metricas_prueba_arequipa": _metricas_por_grupo(
-            test_rows,
+            evaluation_rows,
             selected_predictions,
             "departamento",
         ).get("AREQUIPA", calcular_metricas([], [])),
         "resumen_residuos_prueba": _resumen_residuos(
-            test_rows,
+            evaluation_rows,
             selected_predictions,
         ),
         "metricas_prueba_departamento": _metricas_por_grupo(
-            test_rows,
+            evaluation_rows,
             selected_predictions,
             "departamento",
         ),
         "metricas_prueba_distrito": _metricas_por_grupo(
-            test_rows,
+            evaluation_rows,
             selected_predictions,
             "distrito",
         ),
         "filas_entrenamiento": len(train_rows),
-        "filas_prueba": len(test_rows),
-        "modelo": selected_model,
+        "filas_entrenamiento_oficiales": sum(
+            1 for row in train_rows
+            if not row.get("es_simulado", False)
+            and row.get("perfil_fuente") != "MINAM_SIMULADO"
+        ),
+        "filas_entrenamiento_simuladas": sum(
+            1 for row in train_rows
+            if row.get("es_simulado", False)
+            or row.get("perfil_fuente") == "MINAM_SIMULADO"
+        ),
+        "filas_prueba": len(evaluation_rows),
+        "filas_prueba_disponibles": len(test_rows),
+        "filas_excluidas_sin_lag1": len(test_rows) - len(evaluation_rows),
     }
 
 
+
 def crear_metadata(resultado: Mapping[str, Any]) -> dict[str, Any]:
+    train_years = resultado["contrato"]["anios_entrenamiento"]
+    test_years = resultado["contrato"]["anios_prueba"]
+    validation_years = sorted({
+        int(fold["anio_validacion"])
+        for folds in resultado["validacion_temporal"].values()
+        for fold in folds
+    })
+
     return {
         "modelo_seleccionado": resultado["modelo_seleccionado"],
         "variable_objetivo": TARGET,
         "variables_predictoras": list(FEATURE_COLUMNS),
-        "periodo_entrenamiento": [2020, 2023],
-        "periodo_prueba": [2024],
+        "periodo_entrenamiento": [
+            min(train_years),
+            max(train_years),
+        ],
+        "periodo_prueba": test_years,
+        "ultimo_anio_oficial": max(test_years),
         "filas_entrenamiento": resultado["filas_entrenamiento"],
         "filas_prueba": resultado["filas_prueba"],
         "random_state": RANDOM_STATE,
@@ -414,6 +542,15 @@ def crear_metadata(resultado: Mapping[str, Any]) -> dict[str, Any]:
         "scikit_learn": sklearn.__version__,
         "fecha_entrenamiento_utc": datetime.now(timezone.utc).isoformat(),
         "imputacion": "SimpleImputer(strategy='median', keep_empty_features=True) dentro de cada Pipeline",
-        "validacion": "origen expansivo: 2020-2021->2022 y 2020-2022->2023",
+        "validacion": {
+            "tipo": "origen expansivo",
+            "anios": validation_years,
+        },
         "oeFA_utilizado": False,
+        "filas_entrenamiento_oficiales": resultado[
+            "filas_entrenamiento_oficiales"
+        ],
+        "filas_entrenamiento_simuladas": resultado[
+            "filas_entrenamiento_simuladas"
+        ],
     }

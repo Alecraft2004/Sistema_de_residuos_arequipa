@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ...schemas.etl import ConfiguracionColumnasETL
 
@@ -158,6 +158,25 @@ MINAM_GENERACION_ANUAL = PerfilFuenteETL(
     anio_hasta=2024,
 )
 
+MINAM_SIMULADO = replace(
+    MINAM_GENERACION_ANUAL,
+    identificador="MINAM_SIMULADO",
+    nombre="Dataset simulado para entrenamiento y pruebas de AQPredict",
+    entidad="Generador de datos simulados AQPredict",
+    anio_desde=2019,
+    anio_hasta=2023,
+    permitir_anios_futuros=False,
+    columnas_obligatorias=frozenset({
+        "ubigeo",
+        "anio",
+        "departamento",
+        "provincia",
+        "distrito",
+        "poblacion_total_inei",
+        "generacion_municipal_t_anio",
+    }),
+)
+
 
 OEFA_HEADERS = (
     "UBIGEO",
@@ -304,6 +323,7 @@ OEFA_AREAS_DEGRADADAS = PerfilFuenteETL(
 
 PERFILES_FUENTE = {
     MINAM_GENERACION_ANUAL.identificador: MINAM_GENERACION_ANUAL,
+    MINAM_SIMULADO.identificador: MINAM_SIMULADO,
     OEFA_AREAS_DEGRADADAS.identificador: OEFA_AREAS_DEGRADADAS,
 }
 
