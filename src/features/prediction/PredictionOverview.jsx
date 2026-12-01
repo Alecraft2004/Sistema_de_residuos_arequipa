@@ -1,168 +1,245 @@
 
-import { useMemo, useState } from 'react'
-import { IconMapPin, IconRefresh } from '@tabler/icons-react'
-import RealMap from '../dashboard/RealMap.jsx'
-import { Empty, PageTitle, PanelHeader, Chip } from '../../shared/ui.jsx'
+import { useState } from 'react'
+import { IconBrain, IconCalendar, IconChartBar, IconClock, IconMapPin, IconRefresh, IconSparkles, IconTrash } from '@tabler/icons-react'
+import { api } from '../../services/api.js'
+import { PageTitle } from '../../shared/ui.jsx'
+import './prediction-detail.css'
+
+const today = new Date().toISOString().slice(0, 10)
+const currentTime = new Date().toTimeString().slice(0, 5)
 
 const formatNumber = (value) =>
   value == null
-    ? 'Sin datos'
-    : new Intl.NumberFormat('es-PE', {
-        maximumFractionDigits: 2,
-      }).format(value)
+    ? '—'
+    : new Intl.NumberFormat('es-PE').format(value)
 
-export default function PredictionOverview({
-  geoJson,
-  prioritization,
-  loading,
-  onRefresh,
-}) {
-  const results = useMemo(
-    () => prioritization?.resultados || [],
-    [prioritization],
+export default function PredictionOverview({ zones = [], token, onRefresh }) {
+  const [form, setForm] = useState({
+    zona_id: '',
+    fecha: today,
+    hora: currentTime,
+    acumulacion_previa_kg: '500',
+    dias_sin_recoleccion: '2',
+  })
+
+  const [result, setResult] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const update = (field) => (event) => {
+    setForm((current) => ({ ...current, [field]: event.target.value }))
+  }
+
+  const submit = async (event) => {
+    event.preventDefault()
+    setLoading(true)
+    setError('')
+    setResult(null)
+
+    try {
+      const response = await api('/predicciones', {
+        token,
+        method: 'POST',
+        body: {
+          ...form,
+          zona_id: Number(form.zona_id),
+          acumulacion_previa_kg: Number(form.acumulacion_previa_kg),
+          dias_sin_recoleccion: Number(form.dias_sin_recoleccion),
+          hora: `${form.hora}:00`,
+        },
+      })
+
+      setResult(response)
+      onRefresh?.()
+    } catch (err) {
+      setError(err.message || 'No se pudo generar la predicción.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const selectedZone = zones.find(
+    (zone) => String(zone.id) === String(form.zona_id)
   )
-
-  const [selectedDistrict, setSelectedDistrict] = useState(null)
-  const [mapMode, setMapMode] = useState('priority')
-
-  const selected = selectedDistrict || results[0] || null
 
   return (
     <>
       <PageTitle
-        eyebrow="Inteligencia territorial"
-        title="Predicción y diagnóstico territorial"
-        text="Visualización de la generación proyectada y las prioridades operativas de los distritos de Arequipa."
+        eyebrow="Inteligencia predictiva"
+        title="Predicción de residuos"
+        text="Analiza la generación estimada de residuos y anticipa las necesidades de recolección."
         action={
-          <button
-            className="refresh"
-            onClick={onRefresh}
-            disabled={loading}
-          >
+          <button className="refresh" type="button" onClick={onRefresh}>
             <IconRefresh size={17} />
-            {loading ? 'Actualizando...' : 'Actualizar datos'}
+            Actualizar
           </button>
         }
       />
 
-      <section className="panel glass">
-        <PanelHeader
-          title="Mapa territorial de Arequipa"
-          text="Diagnóstico basado en la información territorial proporcionada por el backend."
-          action={
-            <div className="map-mode-control" role="group">
-              <button
-                type="button"
-                className={mapMode === 'priority' ? 'active' : ''}
-                onClick={() => setMapMode('priority')}
-              >
-                Prioridad
-              </button>
-              <button
-                type="button"
-                className={mapMode === 'generation' ? 'active' : ''}
-                onClick={() => setMapMode('generation')}
-              >
-                Generación
-              </button>
+      <div className="prediction-layout prediction-screen">
+        <form className="prediction-form glass" onSubmit={submit}>
+          <div className="prediction-section-heading">
+            <span className="prediction-icon"><IconMapPin size={19} /></span>
+            <div>
+              <h2>Parámetros de análisis</h2>
+              <p>Configura las condiciones de la zona.</p>
             </div>
-          }
-        />
+          </div>
 
-        {geoJson?.features?.length ? (
-          <RealMap
-            geoJson={geoJson}
-            selectedDistrict={selected}
-            onSelect={setSelectedDistrict}
-            mapMode={mapMode}
-          />
-        ) : (
-          <Empty text="No hay cartografía territorial disponible." />
-        )}
-      </section>
+          <label className="prediction-field">
+            <span>Zona de análisis</span>
+            <select
+              value={form.zona_id}
+              onChange={update('zona_id')}
+              required
+            >
+              <option value="">Seleccionar zona</option>
+              {zones.map((zone) => (
+                <option key={zone.id} value={zone.id}>
+                  {zone.distrito} - {zone.nombre}
+                </option>
+              ))}
+            </select>
+          </label>
 
-      <section className="panel glass">
-        <PanelHeader
-          title="Distritos priorizados"
-          text="Resultados devueltos por el servicio de diagnóstico territorial."
-        />
+          <label className="prediction-field">
+            <span>Acumulación observada (kg)</span>
+            <div className="prediction-input-wrap">
+              <IconTrash size={17} />
+              <input
+                type="number"
+                min="0"
+                value={form.acumulacion_previa_kg}
+                onChange={update('acumulacion_previa_kg')}
+                required
+              />
+              <small>kg</small>
+            </div>
+          </label>
 
-        {results.length ? (
-          <div className="critical-list">
-            {results.map((item, index) => (
-              <button
-                type="button"
-                className="critical"
-                key={item.ubigeo || `${item.distrito}-${index}`}
-                onClick={() => setSelectedDistrict(item)}
-              >
-                <b className="rank">
-                  {String(index + 1).padStart(2, '0')}
-                </b>
+          <label className="prediction-field">
+            <span>Días sin recolección</span>
+            <div className="prediction-input-wrap">
+              <IconCalendar size={17} />
+              <input
+                type="number"
+                min="0"
+                max="30"
+                value={form.dias_sin_recoleccion}
+                onChange={update('dias_sin_recoleccion')}
+                required
+              />
+              <small>días</small>
+            </div>
+          </label>
 
+          <div className="prediction-datetime">
+            <label className="prediction-field">
+              <span>Fecha de evaluación</span>
+              <input
+                type="date"
+                value={form.fecha}
+                onChange={update('fecha')}
+                required
+              />
+            </label>
+
+            <label className="prediction-field">
+              <span>Hora</span>
+              <input
+                type="time"
+                value={form.hora}
+                onChange={update('hora')}
+                required
+              />
+            </label>
+          </div>
+
+          {error && <div className="prediction-error">{error}</div>}
+
+          <button
+            className="prediction-submit"
+            type="submit"
+            disabled={loading || !zones.length}
+          >
+            <IconSparkles size={19} />
+            {loading ? 'Generando análisis...' : 'Generar análisis'}
+          </button>
+
+          <p className="prediction-form-note">
+            <IconBrain size={15} />
+            Análisis generado mediante el modelo predictivo AQPredict.
+          </p>
+        </form>
+
+        <section className="prediction-analysis glass">
+          {!result ? (
+            <div className="prediction-welcome">
+              <div className="prediction-welcome-icon">
+                <IconChartBar size={38} />
+              </div>
+              <span className="prediction-overline">ANÁLISIS PREDICTIVO</span>
+              <h2>Resultados de predicción</h2>
+              <p>
+                Configura los parámetros de la zona y genera un análisis
+                para visualizar la cantidad estimada de residuos,
+                el nivel de generación y la prioridad operativa.
+              </p>
+              <div className="prediction-hint">
+                <IconSparkles size={17} />
+                Los resultados aparecerán aquí.
+              </div>
+            </div>
+          ) : (
+            <div className="prediction-result">
+              <div className="prediction-result-heading">
                 <div>
-                  <b>{item.distrito || 'Distrito sin nombre'}</b>
-                  <small>
-                    {item.provincia || 'Provincia no disponible'}
-                    {' · '}
-                    UBIGEO {item.ubigeo || '-'}
-                  </small>
+                  <span className="prediction-overline">RESULTADO DEL MODELO</span>
+                  <h2>Predicción generada</h2>
+                  <p>{result.zona} · {result.distrito}</p>
                 </div>
+                <span className="prediction-success">
+                  <IconSparkles size={17} />
+                  Completado
+                </span>
+              </div>
 
-                <div className="kg">
-                  <b>
-                    {formatNumber(item.generacion_predicha)} t/año
-                  </b>
-                  <Chip priority={item.prioridad_operativa}>
-                    {item.prioridad_operativa || 'Sin prioridad'}
-                  </Chip>
+              <div className="prediction-main-result">
+                <span>Cantidad estimada de residuos</span>
+                <strong>{formatNumber(result.cantidad_estimada_kg)}</strong>
+                <small>kilogramos estimados</small>
+              </div>
+
+              <div className="prediction-result-grid">
+                <div>
+                  <span>Nivel de generación</span>
+                  <strong>{result.nivel}</strong>
                 </div>
+                <div>
+                  <span>Prioridad operativa</span>
+                  <strong>{result.prioridad}</strong>
+                </div>
+              </div>
+
+              <div className="prediction-recommendation">
+                <IconBrain size={21} />
+                <div>
+                  <b>Recomendación del modelo</b>
+                  <p>{result.recomendacion}</p>
+                </div>
+              </div>
+
+              <button
+                className="prediction-again"
+                type="button"
+                onClick={() => setResult(null)}
+              >
+                Generar otra predicción
               </button>
-            ))}
-          </div>
-        ) : (
-          <Empty text="No hay resultados de priorización disponibles." />
-        )}
-      </section>
-
-      {selected && (
-        <section className="panel glass">
-          <PanelHeader
-            title="Detalle del distrito seleccionado"
-            text="Información disponible en el diagnóstico territorial."
-          />
-
-          <div className="minam-detail">
-            <div>
-              <span>Distrito</span>
-              <b>{selected.distrito || '-'}</b>
             </div>
-            <div>
-              <small>UBIGEO</small>
-              <strong>{selected.ubigeo || '-'}</strong>
-            </div>
-            <div>
-              <small>Generación proyectada</small>
-              <strong>
-                {formatNumber(selected.generacion_predicha)} t/año
-              </strong>
-            </div>
-            <div>
-              <small>Áreas degradadas OEFA</small>
-              <strong>
-                {selected.areas_degradadas_oefa ?? 'Sin datos'}
-              </strong>
-            </div>
-            <div>
-              <small>Prioridad operativa</small>
-              <strong>
-                {selected.prioridad_operativa || 'Sin datos'}
-              </strong>
-            </div>
-            <IconMapPin size={18} />
-          </div>
+          )}
         </section>
-      )}
+      </div>
     </>
   )
 }

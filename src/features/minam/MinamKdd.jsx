@@ -6,6 +6,25 @@ import './minam.css'
 
 const INITIAL_FILTERS = { departamento: '', provincia: '', distrito: '' }
 const formatNumber = (value) => typeof value === 'number' ? new Intl.NumberFormat('es-PE', { maximumFractionDigits: 2 }).format(value) : value ?? '-'
+const MODEL_LABELS = {
+  baseline_persistencia: 'Baseline de persistencia',
+  linear_regression: 'Regresión lineal',
+  random_forest: 'Random Forest',
+  hist_gradient_boosting: 'Hist Gradient Boosting',
+}
+
+const modelLabel = (name) => MODEL_LABELS[name] || name?.replaceAll('_', ' ') || '-'
+
+const formatDate = (value) => {
+  if (!value) return '-'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat('es-PE', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(date)
+}
 const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value)
 
 function ApiState({ state, onRetry }) {
@@ -27,6 +46,87 @@ function MetricValue({ value }) {
 
 function SummaryCard({ icon: Icon, label, value, tone = '' }) {
   return <article className={`minam-summary-card ${tone}`}><Icon size={20} /><span>{label}</span><strong>{value ?? '-'}</strong></article>
+}
+
+function ModelComparison({ metrics }) {
+  const year = metrics?.ultimo_anio_oficial ?? 2024
+  const models =
+    metrics?.comparacion_modelos ??
+    metrics?.comparacion_modelos_2024 ??
+    {}
+  const validation = metrics?.resumen_validacion || {}
+
+  const rows = Object.entries(models)
+
+  if (!rows.length) {
+    return <Empty text="No hay comparación de modelos disponible." />
+  }
+
+  return (
+    <div className="minam-table-wrap">
+      <table className="data-table minam-table">
+        <thead>
+          <tr>
+            <th>Modelo</th>
+            <th>MAE {year}</th>
+            <th>RMSE {year}</th>
+            <th>R² {year}</th>
+            <th>MAE validación</th>
+            <th>RMSE validación</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([name, result]) => {
+            const temporal = validation[name] || {}
+            const selected = name === metrics.modelo_seleccionado
+
+            return (
+              <tr key={name}>
+                <td>
+                  <b>{modelLabel(name)}</b>
+                  {selected && (
+                    <span className="minam-selected">Seleccionado</span>
+                  )}
+                </td>
+                <td>{formatNumber(result.mae)}</td>
+                <td>{formatNumber(result.rmse)}</td>
+                <td>{formatNumber(result.r2)}</td>
+                <td>{formatNumber(temporal.mae_promedio)}</td>
+                <td>{formatNumber(temporal.rmse_promedio)}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+
+function TemporalValidation({ data }) {
+  const models = Object.entries(data || {})
+
+  if (!models.length) {
+    return <Empty text="No hay resultados de validación temporal." />
+  }
+
+  return (
+    <div className="minam-validation-grid">
+      {models.map(([name, results]) => (
+        <article className="minam-validation-card" key={name}>
+          <b>{modelLabel(name)}</b>
+          {results.map((item) => (
+            <div className="minam-validation-year" key={item.anio_validacion}>
+              <span>Validación {item.anio_validacion}</span>
+              <span>MAE: {formatNumber(item.mae)}</span>
+              <span>RMSE: {formatNumber(item.rmse)}</span>
+              <span>R²: {formatNumber(item.r2)}</span>
+            </div>
+          ))}
+        </article>
+      ))}
+    </div>
+  )
 }
 
 export default function MinamKdd({ token, onSessionExpired }) {
@@ -110,6 +210,14 @@ export default function MinamKdd({ token, onSessionExpired }) {
   const provinces = useMemo(() => [...new Set(predictions.filter((item) => !filters.departamento || item.departamento === filters.departamento).map((item) => item.provincia).filter(Boolean))].sort(), [filters.departamento, predictions])
   const districts = useMemo(() => [...new Set(predictions.filter((item) => (!filters.departamento || item.departamento === filters.departamento) && (!filters.provincia || item.provincia === filters.provincia)).map((item) => item.distrito).filter(Boolean))].sort(), [filters.departamento, filters.provincia, predictions])
   const statusData = modelState.data
+  const evaluationYear =
+  metrics?.ultimo_anio_oficial ??
+  statusData?.periodo_prueba?.[0] ??
+  2024
+
+const arequipaMetrics =
+  metrics?.evaluacion_arequipa ??
+  metrics?.evaluacion_arequipa_2024
 
   const updateFilter = (key, value) => {
     setFilters((current) => ({ ...current, [key]: value, ...(key === 'departamento' ? { provincia: '', distrito: '' } : {}), ...(key === 'provincia' ? { distrito: '' } : {}) }))
@@ -129,7 +237,18 @@ export default function MinamKdd({ token, onSessionExpired }) {
   }
 
   return <>
-    <PageTitle eyebrow="Inteligencia de datos" title="KDD / ML MINAM" text={statusData?.metodologia || "Consulta el modelo predictivo MINAM y su evaluación histórica."} action={<button className="refresh" onClick={loadBaseData}><IconRefresh size={17} />Actualizar módulo</button>} />
+    <PageTitle eyebrow="Inteligencia de datos" title="KDD / ML MINAM" text={statusData?.metodologia || "Consulta el modelo predictivo MINAM y su evaluación histórica."} action={
+  <button
+    className="refresh"
+    onClick={() => {
+      void loadBaseData()
+      void loadPredictions()
+    }}
+  >
+    <IconRefresh size={17} />
+    Actualizar módulo
+  </button>
+} />
     {loadError && <div className="notice error"><IconAlertTriangle size={18} />{loadError}<button onClick={() => setLoadError('')}>Cerrar</button></div>}
     {modelState.kind === 'loading' && <ApiState state={modelState} />}
     {modelState.kind === 'error' && <ApiState state={{ kind: 'error', message: loadError || 'El modelo no está disponible.' }} onRetry={loadBaseData} />}
@@ -141,13 +260,122 @@ export default function MinamKdd({ token, onSessionExpired }) {
         <SummaryCard icon={IconChartBar} label="Año histórico" value={statusData?.ultimo_anio_historico} />
         <SummaryCard icon={IconMapPin} label="Año de predicción" value={statusData?.proximo_anio_prediccion} tone="future" />
       </section>
-      <section className="minam-model-note glass"><IconCheck size={18} /><div><b>Metodología: {statusData?.metodologia || '-'}</b><span>La predicción futura utiliza el valor real de generación municipal del último año histórico; no representa aprendizaje de tendencias.</span></div></section>
+      <section className="panel glass">
+  <PanelHeader
+    title="Procedencia de los datos"
+    text="Composición del conjunto utilizado para entrenar y evaluar el modelo."
+  />
+
+  <div className="minam-training-grid">
+    <SummaryCard
+      icon={IconDatabase}
+      label="Total de entrenamiento"
+      value={formatNumber(statusData?.filas_entrenamiento)}
+    />
+    <SummaryCard
+      icon={IconCheck}
+      label="Registros oficiales"
+      value={formatNumber(statusData?.filas_entrenamiento_oficiales)}
+      tone="success"
+    />
+    <SummaryCard
+      icon={IconChartBar}
+      label="Registros simulados"
+      value={formatNumber(statusData?.filas_entrenamiento_simuladas)}
+      tone="future"
+    />
+    <SummaryCard
+      icon={IconDatabase}
+      label="Registros de prueba"
+      value={formatNumber(statusData?.filas_prueba)}
+    />
+  </div>
+
+  <div className="minam-training-details">
+    <span>
+      <b>Periodo de entrenamiento:</b>{' '}
+      {statusData?.periodo_entrenamiento?.join(' – ') || '-'}
+    </span>
+    <span>
+      <b>Periodo de prueba:</b>{' '}
+      {statusData?.periodo_prueba?.join(' – ') || '-'}
+    </span>
+    <span>
+      <b>Último entrenamiento:</b>{' '}
+      {formatDate(statusData?.fecha_entrenamiento)}
+    </span>
+  </div>
+
+  <p className="minam-hint">
+    Los registros simulados participan en el entrenamiento, pero no forman
+parte de la prueba oficial de {evaluationYear}.
+  </p>
+</section>
+      <section className="minam-model-note glass"><IconCheck size={18} /><div><b>Metodología: {statusData?.metodologia || '-'}</b><span>
+  {statusData?.nombre_modelo === 'baseline_persistencia'
+    ? 'La predicción utiliza como referencia la generación municipal real del último año histórico disponible para cada UBIGEO.'
+    : 'La predicción se obtiene mediante el modelo seleccionado y las características históricas disponibles.'}
+</span></div></section>
       <div className="minam-grid">
+        <section className="panel glass">
+  <PanelHeader
+    title="Evaluación de Arequipa"
+    text={`Desempeño del modelo seleccionado sobre los registros de prueba de Arequipa en ${evaluationYear}.`}
+  />
+
+  {arequipaMetrics ? (
+  <div className="minam-arequipa-metrics">
+    <article>
+      <span>MAE</span>
+      <strong>{formatNumber(arequipaMetrics.mae)}</strong>
+    </article>
+    <article>
+      <span>RMSE</span>
+      <strong>{formatNumber(arequipaMetrics.rmse)}</strong>
+    </article>
+    <article>
+      <span>R²</span>
+      <strong>{formatNumber(arequipaMetrics.r2)}</strong>
+    </article>
+    <article>
+      <span>Observaciones</span>
+      <strong>{formatNumber(arequipaMetrics.observaciones)}</strong>
+    </article>
+  </div>
+) : (
+  <Empty text="No hay métricas de Arequipa disponibles." />
+)}
+</section>
         <section className="panel glass"><PanelHeader title="Métricas de evaluación" text="Resultados reportados por el backend para 2024." /><div className="minam-metrics">{metrics ? Object.entries(metrics).map(([key, value]) => <MetricObject key={key} title={key.replaceAll('_', ' ')} value={value} />) : <Empty text="No hay métricas disponibles." />}</div></section>
         <section className="panel glass"><PanelHeader title="Predicción por UBIGEO" text="Consulta el detalle territorial de un código." /><form className="minam-ubigeo-form" onSubmit={searchUbigeo}><input value={ubigeo} onChange={(event) => setUbigeo(event.target.value)} placeholder="Ingrese UBIGEO" aria-label="UBIGEO" /><button className="minam-button minam-submit" disabled={loadingDetail || !ubigeo.trim()}><IconSearch size={17} />{loadingDetail ? 'Consultando...' : 'Consultar'}</button></form>{ubigeoResult ? <PredictionCard item={ubigeoResult} /> : <p className="minam-hint">La consulta mostrará generación real, predicción y metodología.</p>}</section>
       </div>
-      <section className="panel glass"><PanelHeader title="Predicciones nacionales" text="Predicción futura 2025 por departamento, provincia y distrito." action={loadingPredictions && <span className="minam-loading">Actualizando...</span>} /><div className="minam-filters"><label>Departamento<select value={filters.departamento} onChange={(event) => updateFilter('departamento', event.target.value)}><option value="">Todos</option>{departments.map((item) => <option key={item}>{item}</option>)}</select></label><label>Provincia<select value={filters.provincia} onChange={(event) => updateFilter('provincia', event.target.value)}><option value="">Todas</option>{provinces.map((item) => <option key={item}>{item}</option>)}</select></label><label>Distrito<select value={filters.distrito} onChange={(event) => updateFilter('distrito', event.target.value)}><option value="">Todos</option>{districts.map((item) => <option key={item}>{item}</option>)}</select></label></div><PredictionTable rows={predictions} empty="No hay predicciones para los filtros seleccionados." /></section>
-      <section className="panel glass"><PanelHeader title="Indicadores de Arequipa" text="Predicciones territoriales devueltas por el endpoint específico." /><PredictionTable rows={arequipa} empty="No hay datos de Arequipa disponibles." /></section>
+      <section className="panel glass"><PanelHeader title="Predicciones nacionales" text={`Predicción para ${statusData?.proximo_anio_prediccion ?? '-'} por departamento, provincia y distrito.`} action={loadingPredictions && <span className="minam-loading">Actualizando...</span>} /><div className="minam-filters"><label>Departamento<select value={filters.departamento} onChange={(event) => updateFilter('departamento', event.target.value)}><option value="">Todos</option>{departments.map((item) => <option key={item}>{item}</option>)}</select></label><label>Provincia<select value={filters.provincia} onChange={(event) => updateFilter('provincia', event.target.value)}><option value="">Todas</option>{provinces.map((item) => <option key={item}>{item}</option>)}</select></label><label>Distrito<select value={filters.distrito} onChange={(event) => updateFilter('distrito', event.target.value)}><option value="">Todos</option>{districts.map((item) => <option key={item}>{item}</option>)}</select></label></div><PredictionTable rows={predictions} empty="No hay predicciones para los filtros seleccionados." /></section>
+      <section className="panel glass">
+  <PanelHeader
+    title="Comparación de modelos"
+    text="Evaluación de los cuatro algoritmos sobre el conjunto oficial de prueba 2024."
+  />
+
+  {metrics ? (
+    <>
+      <ModelComparison metrics={metrics} />
+      <p className="minam-hint">
+        MAE y RMSE: cuanto menores, mejor. R²: cuanto más cercano a 1,
+        mejor ajuste. La selección del modelo se realizó mediante validación temporal.
+      </p>
+
+      <div className="minam-validation-section">
+        <h3>Validación temporal</h3>
+        <p className="minam-hint">
+          Resultados de las validaciones realizadas para 2022 y 2023.
+        </p>
+        <TemporalValidation data={metrics.validacion_temporal} />
+      </div>
+    </>
+  ) : (
+    <Empty text="No hay métricas disponibles." />
+  )}
+</section>
       <section className="panel glass"><PanelHeader title="Evaluación histórica 2024" text="Resultados históricos, separados de la predicción futura." /><EvaluationTable rows={evaluation} /></section>
     </main>}
   </>

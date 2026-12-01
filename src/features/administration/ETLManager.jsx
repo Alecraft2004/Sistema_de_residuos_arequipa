@@ -3,8 +3,18 @@ import { IconDatabase, IconFileCheck, IconRefresh, IconUpload } from '@tabler/ic
 import { ApiError, api } from '../../services/api.js'
 
 const PROFILES = [
-  { value: 'MINAM_GENERACION_ANUAL', label: 'MINAM · Generación anual' },
-  { value: 'OEFA_AREAS_DEGRADADAS', label: 'OEFA · Áreas degradadas' },
+  {
+    value: 'MINAM_GENERACION_ANUAL',
+    label: 'MINAM · Generación anual',
+  },
+  {
+    value: 'MINAM_SIMULADO',
+    label: 'AQPredict · Datos de entrenamiento',
+  },
+  {
+    value: 'OEFA_AREAS_DEGRADADAS',
+    label: 'OEFA · Áreas degradadas',
+  },
 ]
 
 export default function ETLManager({ token, isAdmin, onImported }) {
@@ -58,36 +68,103 @@ export default function ETLManager({ token, isAdmin, onImported }) {
   }
 }, [token])
 
+  
+  
   const sendFile = async (endpoint) => {
     if (!file) return
+
     const body = new FormData()
     body.append('archivo', file)
     body.append('perfil_fuente', profile)
+
     setBusy(true)
     setError('')
     setMessage('')
+
     try {
-      const result = await api(endpoint, { token, method: 'POST', body })
+      const result = await api(endpoint, {
+        token,
+        method: 'POST',
+        body,
+      })
+
       if (endpoint === '/etl/validar') {
         setPreview(result)
-        setMessage('Validación completada. Revisa las filas válidas y rechazadas antes de importar.')
-      } else {
-        setPreview(null)
-        setFile(null)
-        setMessage(`Importación #${result.id} registrada correctamente.`)
-        await loadETL()
-        onImported?.()
+        setMessage(
+          'Validación completada. Revisa las filas válidas y rechazadas antes de importar.'
+        )
+        return
       }
+
+      const resumenValidacion = preview
+        ? {
+            validas: preview.filas_validas,
+            rechazadas: preview.filas_rechazadas,
+          }
+        : null
+
+      setPreview(null)
+      setFile(null)
+
+      await loadETL()
+
+      const esPerfilMinam = profile.startsWith('MINAM_')
+
+      if (!esPerfilMinam) {
+        setMessage(
+          `Importación #${result.id} registrada correctamente. No requiere reentrenamiento del modelo MINAM.`
+        )
+      } else {
+        setMessage(
+          `Importación #${result.id} registrada. Ejecutando KDD, entrenamiento y evaluación MINAM...`
+        )
+
+        try {
+          const trainingResult = await api('/etl/reprocesar', {
+            token,
+            method: 'POST',
+          })
+
+          const modelo = trainingResult.modelo
+
+          setMessage(
+            `Importación #${result.id} completada. ` +
+            `${resumenValidacion ? `Filas válidas: ${resumenValidacion.validas}. Filas rechazadas: ${resumenValidacion.rechazadas}. ` : ''}` +
+            `Modelo actualizado: ${modelo?.nombre_modelo || 'Proceso completado'}. ` +
+            `${trainingResult.mensaje}`
+          )
+        } catch (trainingError) {
+          setError(
+            `La importación #${result.id} se guardó correctamente, ` +
+            `pero falló la actualización del modelo MINAM: ${trainingError.message}`
+          )
+        }
+      }
+
+      await loadETL()
+      onImported?.()
+
     } catch (requestError) {
       setError(requestError.message || 'No se pudo procesar el archivo.')
-      if (requestError instanceof ApiError && requestError.status === 409) setPreview(null)
+
+      if (
+        requestError instanceof ApiError &&
+        requestError.status === 409
+      ) {
+        setPreview(null)
+      }
     } finally {
       setBusy(false)
     }
   }
 
+
+
   return <section className="admin-card glass etl-manager">
-    <div className="etl-heading"><IconDatabase /><div><h3>Integración ETL de fuentes oficiales</h3><p>Valida los archivos antes de importarlos. La importación requiere rol Administrador.</p></div><button className="refresh" type="button" onClick={loadETL}><IconRefresh size={16} />Actualizar</button></div>
+    <div className="etl-heading"><IconDatabase /><div><h3>Integración de datos ETL</h3><p>
+  Incorpora datos de distintas fuentes para alimentar el aprendizaje
+  y las predicciones de AQPredict.
+</p></div><button className="refresh" type="button" onClick={loadETL}><IconRefresh size={16} />Actualizar</button></div>
     {stats && <div className="etl-stats">
       <div><small>Importaciones</small><b>{stats.total_importaciones}</b></div>
       <div><small>Completadas</small><b>{stats.importaciones_completadas}</b></div>

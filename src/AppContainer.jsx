@@ -154,9 +154,8 @@ export default function AppContainer() {
           {page === 'historial' && <History rows={data.residues} />}
           {page === 'prediccion' && (
   <PredictionOverview
-    geoJson={data.diagnosticMap}
-    prioritization={data.diagnosticPrioritization}
-    loading={loading}
+    zones={data.zones}
+    token={token}
     onRefresh={refreshData}
   />
 )}
